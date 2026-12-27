@@ -225,6 +225,20 @@ def replay(run,out,redacted=False):
     write(out/"sensitivity_trajectories.csv",subset)
     write(out/"without_first.csv",aggregate([r for r in trajectory+subset if not
           (r["corpus"]==CORPORA[0] and r["prompt"]==LENGTHS[0])]))
+    # The code / 4096 trajectory was interrupted and resumed between methods.
+    # Also leave out each other trajectory in turn to provide a common scale.
+    write(out/"without_code_4k.csv",aggregate([r for r in trajectory+subset if not
+          (r["corpus"]=="code" and r["prompt"]==4096)]))
+    leave_one=[]
+    for c in CORPORA:
+        for p in LENGTHS:
+            retained_rows=[r for r in trajectory+subset if (r["corpus"],r["prompt"])!=(c,p)
+                           and r["window"] in ("all","skip8","skip16")]
+            for k,b in groups(retained_rows,"reference method window"):
+                leave_one.append(dict(**k,excluded_corpus=c,excluded_prompt=p,n=len(b),
+                                      wins=sum(r["speedup"]>1 for r in b),
+                                      speedup=gm(r["speedup"] for r in b)))
+    write(out/"leave_one_out.csv",leave_one)
     diagnostics=[]
     for k,g in groups(segments,"corpus prompt method repeat"):
         diagnostics.append(dict(**k,segments=len(g),long_segments=sum(x["long_segment"] for x in g),
@@ -233,6 +247,18 @@ def replay(run,out,redacted=False):
             **{field:mean(x[field] for x in g) for field in
                ("first_ms","first8_ms","rest56_ms","first16_ms","rest48_ms")}))
     write(out/"segment_summary.csv",diagnostics)
+    cold=[]
+    for key,g in groups(segments,"method"):
+        for label,lo,hi in [("all",0,100000),("lt2400",0,2400),("ge2400",2400,100000)]:
+            selected=[r for r in g if lo<=r["clock_before"]<hi]
+            if selected:
+                offsets=[(int(v)-1)%64 for r in selected for v in r["extreme_steps"].split()]
+                cold.append(dict(**key,clock=label,n=len(selected),long_steps=len(offsets),
+                                 long_first8=sum(i<8 for i in offsets),long_first16=sum(i<16 for i in offsets),
+                                 long_segments=sum(r["long_segment"] for r in selected),
+                                 **{f:mean(r[f] for r in selected) for f in
+                                    ("first_ms","first8_ms","rest56_ms","first16_ms","rest48_ms")}))
+    write(out/"recovery.csv",cold)
     write(out/"stability.csv",stability)
     write(out/"predictions.csv",matches)
     write(out/"paired.csv",raw)
