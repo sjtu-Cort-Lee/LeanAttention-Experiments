@@ -31,3 +31,6 @@ qwen/checks/*.json
 qwen/corpus/*.txt
 qwen/corpus/*.u32
 qwen/baseline/*.ilk
+/data/
+/public-results/
+/downloads/

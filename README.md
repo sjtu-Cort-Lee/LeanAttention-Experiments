@@ -4,6 +4,8 @@
 
 | 目标 | 从哪里开始 | 所需资源 |
 | --- | --- | --- |
+| 下载脱敏逐轮计时，在 CPU 上复算 | [GitHub Release v1.1.0](https://github.com/sjtu-Cort-Lee/LeanAttention-Experiments/releases/tag/v1.1.0) · [数据说明](PUBLIC_DATA.md) | Python 3.11、NumPy |
+| 固定切点切换归约、六方法正反序回放 | [补测协议](#paired) | 同一模型与 GPU 环境 |
 | 验证分配算法，复算哪些长度会产生负载不均 | [CPU 检查](#cpu) | Python 3.11、NumPy |
 | 复现固定切分、连续分配和合并份数消融 | [MHA](#mha) | NVIDIA GPU、CUDA Toolkit、PyTorch |
 | 逐 token 扫描 1K–64K，检查延迟周期 | [GQA 扫描](#scan) | 同上，无需模型权重 |
@@ -13,7 +15,7 @@
 
 - [mha/](mha/)：FP16 输入、FP32 累加与输出，头维度 128。[调度器](mha/schedule.py) 处理等长和变长请求，[CUDA 内核](mha/kernel/decode.cu) 提供融合与独立归约，[fanin.py](mha/fanin.py) 控制各头的合并份数。
 - [qwen/](qwen/)：8 个查询头、2 个 KV 头、头维度 256，BF16 输入输出、FP32 累加。[切点生成](qwen/schedule.py) 与 [CUDA 内核](qwen/kernel/decode.cu) 共用 64 token 的调度粒度。四个查询头直接访问同一份 KV。
-- 两个目录的 `analysis/` 从各自的 `runs/` 读取原始测量，生成 CSV 或 NPZ。仓库只提供实验实现、配置和测试，模型、第三方源码和测量文件在本地生成。
+- 两个目录的 `analysis/` 从各自的 `runs/` 读取原始测量，生成 CSV 或 NPZ。Git 仓库只存代码、配置和实验说明。逐轮测量和逐步计时以 Release 附件发布，模型和第三方内核源码按版本下载。
 
 | 方法名 | 分配与归约 |
 | --- | --- |
@@ -53,6 +55,23 @@ Pop-Location
 调度检查输出 `qwen/checks/schedule_p72.csv`。在 72 个块、每个 tile 64 个位置时，1,024 至 65,536 共对应 1,009 档。Balanced 在所有档位都应为每行 9 份，跨行块数为 0。完整队列的预览有 33 个任务，预览不启动 GPU。
 
 如果 PowerShell 不允许激活脚本，可在当前终端执行 `$env:Path = "$PWD\.venv\Scripts;$env:Path"`，然后用 `python -c "import sys; print(sys.executable)"` 确认解释器。
+
+### 不使用 GPU 复算已发布的结果
+
+从 [v1.1.0](https://github.com/sjtu-Cort-Lee/LeanAttention-Experiments/releases/tag/v1.1.0) 下载五个 ZIP 和 `SHA256SUMS` 到仓库根目录下的 `downloads/`。在同版本代码下执行以下命令。只使用 NumPy，解压后的数据独立于本机新实验。
+
+```powershell
+Get-Content downloads/SHA256SUMS | ForEach-Object {
+    $sum, $name = $_ -split '\s+', 2
+    $file = Join-Path downloads $name
+    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $sum) { throw "Checksum mismatch: $name" }
+    Expand-Archive -LiteralPath $file -DestinationPath .
+}
+python -B test_public_data.py
+python -B public_data.py
+```
+
+只核对某一实验可按 [PUBLIC_DATA.md](PUBLIC_DATA.md) 的单包命令运行。公开包保留单步配对关系，不发布提示正文、词表 ID、权重、QKV 张量或环境日志。原始时间没有替换为归一化分数。
 
 ## 2. GPU 环境
 
@@ -182,7 +201,32 @@ python queue_runs.py --only main_zh_65536_8192
 
 [模型代码](qwen/inference/engine.py) 只替换第 4、8、12、16、20、24 层解码时的注意力计算。固定回放使用分组 SDPA 生成的同一输入轨迹；自由生成则把预测送回模型。部分运行后只汇总已完成的批次，例如 `python analysis/build.py real_qkv_v2 main`。汇总时请核对序列数，单条 64K 测试不能替代全部 18 条。详见 [推理协议](qwen/inference/README.md)。
 
-## 7. 运行控制和故障排查
+<a id="paired"></a>
+## 7. 固定切点消融与正反序回放
+
+先完成第 5 节并按第 6 节生成 QKV 和初测轨迹。若尚未提取 QKV，可在 `qwen/` 下运行 `python queue_runs.py --only extract_zh extract_en extract_code`。如果没有原始回放轨迹，程序会在本地用分组 SDPA 生成并缓存输入。脱敏数据只用于数值复算，不能直接作为模型提示。
+
+```powershell
+Push-Location qwen
+python -B checks/test_variants.py
+python -B -m inference.test_replay
+python -B analysis/test_revision.py
+python revision_queue.py --dry-run
+python revision_queue.py --stage ablation
+python analysis/revision.py ablation
+python revision_queue.py --stage pilot first
+python analysis/revision.py corrected
+Pop-Location
+```
+
+- [片段和归约路径](qwen/variants.py) 与 [单层计时](qwen/ablation.py)：Lean、Align、Balanced、FD8、FD9 各有融合与独立归约两种执行方式。每一对都核对任务范围、CTA 偏移和结果槽，另加 FI，共 11 种方法。126 组真实张量遍历三次，各测 15 轮，每轮四次图内调用，共 62,370 条计时。每轮同切点的两种方式相邻测量，先后次序随机平衡。
+- [固定轨迹回放](qwen/inference/README.md) 与 [顺序生成](qwen/inference/protocol.py)：`first` 含 18 条轨迹，每条运行 Lean、Balanced、Align、FI、FD8、Balanced 独立归约版（`balanced_sep`），第二轮严格逆转第一轮。每个提示长度合并三类语料后，每个方法在六个位置各出现一次。两个 pilot 单独存放，不参与正式汇总。
+- 整段耗时包括每步前向和选词，不计预填充、准备计划及段间散热。对比按同轮的整段总耗时求比，先在每条轨迹内对两轮取几何平均，再对 18 条轨迹取几何平均。参考 `qwen/analysis/corrected/all.csv` 的 `window=all`、`trajectories.csv` 和 `bridge.csv`。单层的统计先用每组 15 轮的中位比，再对三次遍历和输入取几何平均，见 `qwen/analysis/ablation/all.csv`。
+- 在已经本地完成初测的前提下，另执行 `python analysis/revision.py original`，可复核 1,009 档的 FD9 等价关系、去掉 1K 的结果及原轨迹的执行顺序。代码路径以 `qwen/` 为当前目录。
+
+默认补测队列仅执行 `ablation pilot first`。若运行中断，在保持代码、参数和输入不变的条件下重新调用原命令，已完成的分片和回放自动跳过。可设置 `--deadline-utc` 限制队列的最晚结束时间。
+
+## 8. 运行控制和故障排查
 
 - 从同一工作树运行时，`mha/budget.py` 和 `qwen/guard.py` 共用根目录的 `.gpu.lock` 和 `gpu_budget.jsonl`，同一时刻只允许一个 GPU 任务。账本上限为 24 小时，包括预热与散热。请通过上述入口运行，不要同时启动两个队列。
 - 在另一个位于仓库根目录的 PowerShell 中执行 `New-Item -ItemType File STOP` 停止。确认进程已结束、温度恢复后，运行 `Remove-Item -LiteralPath .\STOP`，再执行原队列命令。Qwen 会跳过已完成的任务和分片。MHA 不覆盖同名目录，重跑需换批次名并同步更新依赖的 winner.json 路径。

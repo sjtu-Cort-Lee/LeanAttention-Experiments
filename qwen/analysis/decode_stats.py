@@ -10,7 +10,7 @@ from tables import HERE, groups, percentiles, ratios, read, read_json, write
 KEY = "tag corpus prompt steps mode repeat"
 
 
-def load_sequence(summary):
+def load_sequence(summary, redacted=False):
     info = read_json(summary)
     if info.get("success") is not True:
         raise ValueError(f"Unsuccessful run in {summary}")
@@ -37,7 +37,17 @@ def load_sequence(summary):
                    first_eos_step=info.get("first_eos_step",""),
                    prompt_hash=info.get("prompt_hash",""), input_hash=info["input_hash"],
                    predicted_hash=info["predicted_hash"])
-    return metrics, ms, np.array([[int(r["token"]),int(r["prediction"])] for r in rows],dtype=np.int64)
+    if redacted:
+        if any("token" in r or "prediction" in r for r in rows):
+            raise ValueError(f"Unexpected token IDs in public data: {summary}")
+        labels = np.array([[int(r["input_class"]), int(r["prediction_class"])] for r in rows], dtype=np.int64)
+        if (labels < 0).any() or (labels >= len(info["methods"])).any():
+            raise ValueError(f"Invalid per-step class: {summary}")
+        if info["mode"] == "replay" and labels[:, 0].any():
+            raise ValueError(f"Fixed-input replay changed: {summary}")
+    else:
+        labels = np.array([[int(r["token"]),int(r["prediction"])] for r in rows],dtype=np.int64)
+    return metrics, ms, labels
 
 
 def match(ref, test, rseq, tseq):
@@ -60,7 +70,7 @@ def match(ref, test, rseq, tseq):
                 same_sequence=not mismatch)
 
 
-def summarize(tag, baseline, out,partial=False):
+def summarize(tag, baseline, out, partial=False, redacted=False):
     seq, index = [], {}
     paths = sorted(tag.glob("*/summary.json"))
     available=set()
@@ -74,7 +84,7 @@ def summarize(tag, baseline, out,partial=False):
             if partial:
                 continue
             raise ValueError(f"Incomplete set of methods at {sid}")
-        r, ms, rows = load_sequence(path)
+        r, ms, rows = load_sequence(path, redacted=redacted)
         key = tuple(r[k] for k in (KEY+" method").split())
         if key in index:
             raise ValueError(f"Duplicate sequence {key}")

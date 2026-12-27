@@ -56,15 +56,17 @@ def trajectory(d,first,n,path,signature):
 def event():
     return torch.cuda.Event(enable_timing=True)
 
-def bench(args,d,first,targets,fn):
+def bench(args,d,first,targets,fn,audit=None):
     warm=min(8,args.steps)
     for _ in range(2):
         reset(d,first)
         for i in range(warm):
-            d.step(fn[i])
+            d.step(fn[i],forced=targets[i:i+1].view(1,1) if audit is not None else None)
     torch.cuda.synchronize()
     checkpoint()
     reset(d,first)
+    if audit is not None:
+        audit.restore()
     n=args.steps
     preds=torch.empty(n,dtype=torch.long,device="cuda")
     starts=[event() for _ in range(65)]
@@ -79,8 +81,10 @@ def bench(args,d,first,targets,fn):
     ms,attn,telemetry,logits=[],[],[],[]
     elapsed=0.
     for a in range(0,n,64):
-        checkpoint()
+        state=checkpoint()
         b=min(n,a+64)
+        if audit is not None:
+            audit.before(a,b,state)
         mark=time.perf_counter()
         starts[0].record()
         for j,i in enumerate(range(a,b)):
@@ -96,7 +100,8 @@ def bench(args,d,first,targets,fn):
         else:
             attn.extend([""]*(b-a))
         telemetry.extend([snapshot()]*(b-a))
-        assert y.isfinite().all(),f"nonfinite logits at step {b}"
+        if not y.isfinite().all():
+            raise RuntimeError(f"nonfinite logits at step {b}")
         vals,ids=y.flatten().topk(5)
         logits.append(dict(step=b,top5=ids.tolist(),values=vals.tolist()))
         if b%1024==0:

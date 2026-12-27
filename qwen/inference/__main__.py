@@ -94,7 +94,11 @@ def extract(model,args):
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument("action",choices=["smoke","extract","run"])
+    p.add_argument("action",choices=["smoke","extract","run","replay"])
+    p.add_argument("--rounds",default="0,1",help="ordered replay rounds, e.g. 0,1 or 2,3")
+    p.add_argument("--orders",help="optional semicolon-separated per-round method lists")
+    p.add_argument("--trajectory",type=Path,help="existing grouped SDPA trajectory (read only)")
+    p.add_argument("--reference-summary",type=Path,help="grouped SDPA summary used to verify input_hash")
     p.add_argument("--tag",default="pilot")
     p.add_argument("--corpus",default="zh")
     p.add_argument("--chunk",default=2048,type=int)
@@ -120,6 +124,9 @@ def main():
             smoke(model,not args.eager)
         elif args.action=="extract":
             extract(model,args)
+        elif args.action=="replay":
+            from .replay import replay
+            replay(model,args)
         else:
             from .run import run
             run(model,args)

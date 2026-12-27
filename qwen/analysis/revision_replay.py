@@ -1,0 +1,192 @@
+"""Fixed-token paired replay. The unit of comparison is one input trajectory."""
+from itertools import permutations
+from math import isclose
+from statistics import geometric_mean as gm, mean
+
+import numpy as np
+
+from revision import require, latency, distribution, describe, bridge, groups, read, read_json, write
+from inference.protocol import CORPORA, LENGTHS, STEPS, METHODS, method_order, digest
+
+
+def masks(prompt, steps):
+    t = (np.arange(1, steps+1)+prompt+63)//64
+    q, s = np.divmod(t, 9)
+    require((q>0).all(), "Fewer than nine tiles per head")
+    # An aligned row can have 8 or 10 blocks instead of 9 iff 10q <= t <= 8(q+1).
+    fanin = (q<=s) & (s<=8-q)
+    return {"all":np.ones(steps,dtype=bool), "fanin":fanin, "identical":s==0,
+            "reorder":~fanin & (s!=0)}
+
+
+def load(run, corpus, prompt, steps, repeat, m, fixed, redacted):
+    order=method_order(corpus,prompt,repeat)
+    folder=run/f"{corpus}_{prompt}_{steps}_replay_{repeat}_{m}"
+    info=read_json(folder/"summary.json")
+    meta=dict(tag=run.name,corpus=corpus,prompt=prompt,steps=steps,mode="replay",
+              repeat=repeat,method=m,order_index=order.index(m))
+    expected=dict(**meta,methods=list(order),success=True,graphs=True,blocks=72,
+                  prefix_verified=True,diagnose=False,input_hash=fixed["input_hash"],
+                  prompt_hash=fixed["prompt_hash"],trajectory_hash=fixed["trajectory_hash"],
+                  source_steps=steps,source_input_hash=fixed["input_hash"])
+    for k,v in expected.items():
+        require(info[k]==v, f"{folder}: {k} mismatch")
+    times, predictions, clocks, temperatures = [], [], [], []
+    for j,r in enumerate(read(folder/"tokens.csv"),1):
+        require(j<=steps and int(r["step"])==j and int(r["kv_length"])==prompt+j and
+                int(r["segment"])==(j-1)//64 and
+                all(r[k]==str(v) for k,v in meta.items()), f"{folder}: bad step {j}")
+        if redacted:
+            require("token" not in r and "prediction" not in r and r["input_class"]=="0" and
+                    0<=int(r["prediction_class"])<2*len(METHODS),f"{folder}: class mismatch at {j}")
+        else:
+            require(int(r["token"])==fixed["ids"][j-1], f"{folder}: changed input at {j}")
+        require(r["finite"]==("1" if j%64==0 or j==steps else "") and r["attn_ms"]=="",
+                f"{folder}: invalid diagnostic at step {j}")
+        times.append(latency(r["ms"]))
+        predictions.append(int(r["prediction_class" if redacted else "prediction"]))
+        if j%64==0 or j==steps:
+            clocks.extend((int(r["clock_before_mhz"]),int(r["clock_mhz"])))
+            temperatures.extend((int(r["temp_before_c"]),int(r["temp_c"])))
+    require(len(times)==steps and (redacted or digest(predictions)==info["predicted_hash"]) and
+            isclose(steps*1000/sum(times),info["event_tps"],rel_tol=1e-10),
+            f"{folder}: bad duration or prediction summary")
+    if not redacted:
+        samples=read_json(folder/"logits.json")
+        require([r["step"] for r in samples]==list(range(64,steps+1,64)),
+                f"{folder}: missing segment checks")
+        for r in samples:
+            require(np.isfinite(r["values"]).all() and (r["values"][0]==r["values"][1] or
+                    r["top5"][0]==predictions[r["step"]-1]), f"{folder}: bad logits record")
+    summary=dict(**meta,ms=sum(times),plan_ms=info["plan_ms"],wall_s=info["wall_s"],
+                 prefix_verified=info["prefix_verified"],trajectory_hash=info["trajectory_hash"],
+                 input_hash=info["input_hash"],trajectory_origin=info["trajectory_origin"],
+                 source_summary_verified=info["source_summary_verified"],predicted_hash=info["predicted_hash"],
+                 temp_max=max(temperatures),clock_min=min(clocks),clock_max=max(clocks),
+                 peak_mib=info["peak_bytes"]/1048576)
+    return np.array(times), np.array(predictions), summary
+
+
+def reference(run, corpus, prompt, steps, redacted):
+    base=f"{corpus}_{prompt}_{steps}_replay_0"
+    source=run.parent/"main"
+    record=source/(base+"_trajectory.json")
+    summary=source/(base+"_sdpa_grouped")/"summary.json"
+    if redacted:
+        fixed=read_json(run/(base+"_lean")/"summary.json")
+        require(all(len(fixed[k])==64 for k in ("input_hash","prompt_hash","trajectory_hash")),
+                "Missing input fingerprints")
+        if summary.exists():
+            original=read_json(summary)
+            require(all(original[k]==fixed[k] for k in ("input_hash","prompt_hash")),
+                    "Input fingerprint differs from original")
+        return fixed
+    fixed=read_json(run/f"{corpus}_{prompt}_{steps}_fixed.json")
+    require(fixed["backend"]=="sdpa_grouped" and len(fixed["ids"])==steps, "Wrong fixed trajectory")
+    fixed["trajectory_hash"]=digest(fixed["ids"])
+    if record.exists() or summary.exists():
+        raw, original=read_json(record),read_json(summary)
+        require(raw["ids"]==fixed["ids"] and original["input_hash"]==fixed["input_hash"] and
+                original["prompt_hash"]==fixed["prompt_hash"], "Trajectory differs from original")
+    return fixed
+
+
+def compare(times, orders, mask, a, b):
+    # Take ratios after summing the selected steps, not a mean of step-level ratios.
+    x,y=times[a][mask].sum(),times[b][mask].sum()
+    return dict(reference=a,method=b,reference_ms=x,method_ms=y,speedup=x/y,saving_ms=x-y,
+                saving_us_per_step=(x-y)*1000/mask.sum(),method_first=int(orders.index(b)<orders.index(a)))
+
+
+def pool(block):
+    first=[r["speedup"] for r in block if r["method_first"]]
+    second=[r["speedup"] for r in block if not r["method_first"]]
+    require(len(first)==len(second) and first,"Expected balanced execution orders")
+    return dict(nsteps=block[0]["nsteps"],speedup=gm(r["speedup"] for r in block),
+                saving_ms=mean(r["saving_ms"] for r in block),
+                saving_us_per_step=mean(r["saving_us_per_step"] for r in block),
+                method_first=gm(first),reference_first=gm(second),
+                first_over_second=gm(first)/gm(second),
+                wins=sum(r["speedup"]>1 for r in block),rounds=len(block))
+
+
+def aggregate(rows,dims=""):
+    result=[]
+    for k,g in groups(rows,"reference method window "+dims):
+        vals=describe(g,"ms")
+        vals.update(distribution([abs(r["saving_ms"]) for r in g],"absolute_difference_ms_"))
+        vals.update(distribution([r["saving_us_per_step"] for r in g],"saving_us_per_step_"))
+        vals.update(steps=sum(r["nsteps"] for r in g))
+        if "rounds" in g[0]:
+            vals.update(all_faster=sum(r["wins"]==r["rounds"] for r in g),
+                        first_wins=sum(r["method_first"]>1 for r in g),
+                        second_wins=sum(r["reference_first"]>1 for r in g),
+                        method_first=gm(r["method_first"] for r in g),
+                        reference_first=gm(r["reference_first"] for r in g),
+                        first_over_second=gm(r["first_over_second"] for r in g))
+        result.append(dict(**k,**vals))
+    return result
+
+
+def replay(run,out,redacted=False):
+    rounds=2
+    required={f"{c}_{p}_{n}_replay_{r}_{m}" for c in CORPORA for p,n in zip(LENGTHS,STEPS)
+              for r in (0,1) for m in METHODS}
+    require({p.parent.name for p in run.glob("*/summary.json")}==required,
+            "Expected exactly rounds 0 and 1 for 18 trajectories and six methods")
+    samples,raw,stability,matches=[],[],[],[]
+    for c in CORPORA:
+        for p,n in zip(LENGTHS,STEPS):
+            fixed=reference(run,c,p,n,redacted)
+            windows=masks(p,n)
+            initial,hashes={},{}
+            for r in range(rounds):
+                order=method_order(c,p,r)
+                if r%2:
+                    require(order==method_order(c,p,r-1)[::-1],"Order not reversed")
+                times,preds={},{}
+                for m in METHODS:
+                    t,y,stats=load(run,c,p,n,r,m,fixed,redacted)
+                    samples.append(stats)
+                    times[m],preds[m]=t,y
+                    if r==0:
+                        initial[m]=y
+                        hashes[m]=stats["predicted_hash"]
+                    else:
+                        require(np.array_equal(initial[m],y)==(hashes[m]==stats["predicted_hash"]),
+                                f"Inconsistent cross-round prediction labels: {c} {p} {m}")
+                        stability.append(dict(corpus=c,prompt=p,steps=n,method=m,repeat=r,
+                                              differences=int((initial[m]!=y).sum())))
+                for a,b in permutations(METHODS,2):
+                    matches.append(dict(corpus=c,prompt=p,steps=n,repeat=r,reference=a,method=b,
+                                        differences=int((preds[a]!=preds[b]).sum())))
+                    for label,mask in windows.items():
+                        if mask.any():
+                            raw.append(dict(corpus=c,prompt=p,steps=n,window=label,nsteps=int(mask.sum()),
+                                            repeat=r,pair=r//2,**compare(times,order,mask,a,b)))
+    fields="corpus prompt steps reference method window"
+    trajectory=[dict(**k,**pool(v)) for k,v in groups(raw,fields)]
+    pairs=[dict(**k,**pool(v)) for k,v in groups(raw,fields+" pair")]
+    write(out/"sequences.csv",samples)
+    write(out/"stability.csv",stability)
+    write(out/"predictions.csv",matches)
+    write(out/"paired.csv",raw)
+    write(out/"trajectories.csv",trajectory)
+    write(out/"reverse_pairs.csv",pairs)
+    write(out/"all.csv",aggregate(trajectory))
+    write(out/"prompts.csv",aggregate(trajectory,"prompt"))
+    write(out/"rounds.csv",aggregate(raw,"repeat"))
+    write(out/"pair_summary.csv",aggregate(pairs,"pair"))
+    write(out/"bridge.csv",bridge(trajectory,"window",exact=True))
+    write(out/"bridge_prompts.csv",bridge(trajectory,"window prompt",exact=True))
+    for dims,name in (("method","absolute"),("prompt method","absolute_prompts")):
+        absolute=[]
+        for k,g in groups(samples,dims):
+            ms=sum(r["ms"] for r in g)
+            count=sum(r["steps"] for r in g)
+            absolute.append(dict(**k,n=len(g)//rounds,rounds=rounds,steps=count,total_ms=ms,
+                                 tpot_ms=ms/count,tokens_s=1000*count/ms,
+                                 plan_ms=sum(r["plan_ms"] for r in g),wall_s=sum(r["wall_s"] for r in g),
+                                 peak_mib=max(r["peak_mib"] for r in g)))
+        write(out/(name+".csv"),absolute)
+    print(f"{len(samples)} complete sequences, {sum(r['steps'] for r in samples)} timed steps")

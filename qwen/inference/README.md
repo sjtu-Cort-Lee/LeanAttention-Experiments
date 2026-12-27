@@ -1,5 +1,25 @@
 # Qwen3.5-0.8B 文本推理
 
+## 六种调度的固定输入回放
+
+在 `qwen` 目录执行。正式复测对每条轨迹运行两轮（`--rounds 0,1`）。第二轮的顺序与第一轮完全相反。每次调用只加载模型、预填充和构建分段图各一次。将 `corrected` 替换成未使用的标签，保留相同标签即可恢复已完成的测试。
+
+~~~powershell
+python -m inference.test_replay -v
+python guard.py -m inference replay --tag corrected --corpus zh --prompt 512 --steps 2048 --blocks 72 --rounds 0,1
+~~~
+
+三类语料依次为 `zh`、`en` 和 `code`。每类各跑六条轨迹，提示长度和解码步数分别为 512/2048、4096/4096、8192/8192、16384/8192、32768/8192、65536/8192。每轮都包含 Lean、Balanced、Align、FI、FD8 和 Balanced 独立合并版。`protocol.method_order` 依据语料、提示长度和轮次确定顺序。第 1 轮逆转第 0 轮。同一长度下合看三类语料的一对正反轮，每个方法在六个位置各出现一次。仅在单独的小规模调试中使用 `--orders 'lean,fi;fi,lean'` 覆盖默认顺序。自行增加轮次或改变方法时请另选标签，正式分析要求恰好第 0、1 轮。原命令 `run --mode replay` 仍保留原有行为。
+
+### 轨迹核验
+
+- 有原始实验文件时，程序从 `runs/inference/main/` 查找 `zh_512_2048_replay_0_trajectory.json` 及对应的 `zh_512_2048_replay_0_sdpa_grouped/summary.json`。也可通过 `--trajectory` 和 `--reference-summary` 分别指定。核验语料、步数、分组 SDPA 标识、提示和输入哈希、首个预测以及全部 ID 范围后才可使用。短试跑先验证原始整条轨迹，再按 `--steps` 截短。
+- 首次运行且无旧轨迹时，使用同一模型的分组 SDPA 按 argmax 逐步生成输入。可提供原始 `--reference-summary` 验证全长轨迹。没有原始指纹时，生成记录中的 `source_summary_verified` 为假。新标签下的 `*_fixed.json` 缓存本次输入，供后续轮次核对。
+- 每轮都恢复预填充时的卷积状态和递推状态。计时前后逐层检查 KV 前缀，计时前清空后缀。所有方法喂入同一条 token 序列，保留各自预测，不根据预测改写下一步输入。每 64 步同步一次，记录段前、段后设备状态及末步 logits 前五项，检查末步 logits 全量有限性。最后一个不足 64 步的分段同样处理。每层计划以 64 个 KV 位置为单位预生成并跨层复用，`plan_ms` 单列。
+- 每轮每方法完成后通过同一文件系统内目录重命名发布 `tokens.csv`、`logits.json` 和 `summary.json`。轮次 `repeat`、轮内位置 `order_index` 和计时段 `segment` 从 0 开始，`step` 从 1 开始。设备状态在同一个段中共用，`finite` 仅在已实测的段末步填 1。哈希均为无符号 32 位小端 token 数组的 SHA-256，`trajectory_hash` 仅含本次回放的 token，`input_hash` 另含提示前缀，`source_input_hash` 对应截取前的完整输入。
+
+## 原始实验与预填充
+
 在 qwen 目录运行。使用 Python 3.11、PyTorch 2.6.0+cu124、Transformers 5.3.0、safetensors 0.7.0。model/Qwen3.5-0.8B 需要官方配置和权重，语料使用 corpus 目录内经核验的 token 序列。先按总说明准备依赖和编译可用的外部基线。命令中的 Python 需替换为已配置的解释器。
 
 ~~~powershell
