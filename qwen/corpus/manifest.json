@@ -1,0 +1,36 @@
+{
+  "model": "Qwen/Qwen3.5-0.8B",
+  "revision": "2fc06364715b967f1860aea9cf38778875588b17",
+  "tokenizer_json_sha256": "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42",
+  "transformers": "5.3.0",
+  "tokenizers": "0.22.2",
+  "sources": {
+    "https://www.gutenberg.org/cache/epub/24264/pg24264.txt": "ff1526996bf4b81807651921a85e5c1c0f1d1d123c9fa4553057ba6a3ec72011",
+    "https://raw.githubusercontent.com/python/cpython/v3.12.4/Doc/library/stdtypes.rst": "a2f74a91c55ceeacf84b368b7f934fd6b0093b7e0c5ba368c85caf224712ca8a",
+    "https://raw.githubusercontent.com/python/cpython/v3.12.4/Doc/library/functions.rst": "b4fc96ff4f324bd2b5c72fa34a15a009753798f5cf1812fbc8ca2a657a7245b3",
+    "https://raw.githubusercontent.com/python/cpython/v3.12.4/Doc/library/os.rst": "09ee310efc0057d8e3e2e1289929a445a25cbe992cfeb91eab936d5fab46da93",
+    "https://raw.githubusercontent.com/python/cpython/v3.12.4/Doc/library/pathlib.rst": "e3fe7b306fd09efbc39bc7a43f4bd94da84812744f51079ef6a0d31acd783845",
+    "https://raw.githubusercontent.com/python/cpython/v3.12.4/Doc/library/asyncio-task.rst": "77b580883f2285e916a8f1da5dc75dae0e847dea701460652480fdf3cc535634",
+    "https://raw.githubusercontent.com/python/cpython/v3.12.4/Objects/listobject.c": "69e07c670b4a3b8622ddacd66d8e12337a44aa412577a515f3b98bee38939032",
+    "https://raw.githubusercontent.com/python/cpython/v3.12.4/Objects/dictobject.c": "9e999b617faebb58674c32d5d068e16f48e437724a4cdd8f157b3cc6c8f79b8a",
+    "https://raw.githubusercontent.com/python/cpython/v3.12.4/Objects/setobject.c": "e633e7ae4e427ecead8879965910e27427d34ae0fc5b956142bc337f741a367c",
+    "https://raw.githubusercontent.com/python/cpython/v3.12.4/Objects/tupleobject.c": "21010645c6f56c3af644d8aa41d0e7841229f9337a680a0e468f5f4e994ec17d",
+    "https://raw.githubusercontent.com/python/cpython/v3.12.4/Objects/abstract.c": "abb8e2403b6479b976e900668273a44d29f117ebb021b0f4669f3bf03521766e",
+    "https://raw.githubusercontent.com/python/cpython/v3.12.4/Objects/longobject.c": "6c579f6693a82c89400d1edae06d1099622585a58235298dce0cd4ca34503973",
+    "https://raw.githubusercontent.com/python/cpython/v3.12.4/LICENSE": "3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf"
+  },
+  "files": {
+    "zh.txt": "df4ebb37266473ca8a91a4befb52176eb4736418fcbbf94f27e330633a68d338",
+    "zh.u32": "f9e88ce544ca818a67d8b658b6b03a3a34fdf1d55d17acab0d760c2397e9cafc",
+    "en.txt": "c034655ac3471ad42ccdf23eef53c954d14b7e136fc0d1f9e5be7ef1031de573",
+    "en.u32": "d43eebd2b52fd103e2592c84bd0349906a17ae1f396bf31268d8334f41f32ed8",
+    "code.txt": "56bfa34775c4a1402d1828a533089eb7583d43a98ecbd6ce3a611274e2441db3",
+    "code.u32": "83603207a07ad8eb8edf2798ab4daccfb5e21e57ec6c96a894d227cde4743595",
+    "LICENSE-CPython.txt": "3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf"
+  },
+  "tokens": {
+    "zh": 100563,
+    "en": 153794,
+    "code": 196103
+  }
+}

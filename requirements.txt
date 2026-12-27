@@ -1,0 +1,7 @@
+# Install the CUDA 12.4 build of PyTorch first (see README).
+torch==2.6.0+cu124
+numpy==2.4.6
+transformers==5.3.0
+safetensors==0.7.0
+huggingface_hub==1.7.1
+tokenizers==0.22.2
