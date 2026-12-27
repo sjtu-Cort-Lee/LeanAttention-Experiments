@@ -19,7 +19,40 @@ def masks(prompt, steps):
             "reorder":~fanin & (s!=0)}
 
 
-def load(run, corpus, prompt, steps, repeat, m, fixed, redacted):
+def segment_stats(times, clocks, temperatures):
+    """Flag unusually long intervals; a flag does not identify the cause."""
+    y=np.asarray(times,dtype=float).reshape(-1,64)
+    elapsed=y.sum(axis=1)
+    for i,segment in enumerate(y):
+        peers=[k for k in range(max(0,i-4),min(len(y),i+5)) if k!=i] or [i]
+        baseline=np.median(elapsed[peers])
+        typical_step=np.median(y[peers])
+        pos=int(segment.argmax())
+        long_segment=elapsed[i]>1.5*baseline
+        long_step=segment[pos]>3*typical_step
+        yield dict(segment=i,first_step=64*i+1,last_step=64*(i+1),
+                   segment_ms=elapsed[i],neighbor_ms=baseline,segment_ratio=elapsed[i]/baseline,
+                   peak_step=64*i+pos+1,peak_ms=segment[pos],neighbor_step_ms=typical_step,
+                   peak_ratio=segment[pos]/typical_step,clock_before=clocks[2*i],
+                   clock_after=clocks[2*i+1],temp_before=temperatures[2*i],
+                   temp_after=temperatures[2*i+1],long_segment=int(long_segment),
+                   long_step=int(long_step),flag=int(long_segment or long_step),
+                   first_ms=segment[0],first8_ms=segment[:8].mean(),rest56_ms=segment[8:].mean(),
+                   first16_ms=segment[:16].mean(),rest48_ms=segment[16:].mean(),
+                   extreme_steps=" ".join(str(64*i+j+1) for j in np.flatnonzero(segment>3*typical_step)))
+
+
+def retained(steps,segments):
+    """Match all 12 evaluations by position, including exclusions that affect just one run."""
+    indices=np.arange(steps)
+    bad_segments={s["segment"] for s in segments if s["long_segment"]}
+    bad_steps={int(x) for s in segments for x in s["extreme_steps"].split()}
+    return {"skip8": indices%64>=8,"skip16": indices%64>=16,
+            "drop_long_segments":~np.isin(indices//64,list(bad_segments)),
+            "drop_long_steps":~np.isin(indices+1,list(bad_steps))}
+
+
+def load(run, corpus, prompt, steps, repeat, m, fixed, redacted, segments=None):
     order=method_order(corpus,prompt,repeat)
     folder=run/f"{corpus}_{prompt}_{steps}_replay_{repeat}_{m}"
     info=read_json(folder/"summary.json")
@@ -58,7 +91,13 @@ def load(run, corpus, prompt, steps, repeat, m, fixed, redacted):
         for r in samples:
             require(np.isfinite(r["values"]).all() and (r["values"][0]==r["values"][1] or
                     r["top5"][0]==predictions[r["step"]-1]), f"{folder}: bad logits record")
-    summary=dict(**meta,ms=sum(times),plan_ms=info["plan_ms"],wall_s=info["wall_s"],
+    total=sum(times)
+    gap=info["wall_s"]-total/1000
+    if segments is not None:
+        for entry in segment_stats(times,clocks,temperatures):
+            segments.append(dict(**meta,**entry,peak_kv_length=prompt+entry["peak_step"]))
+    summary=dict(**meta,ms=total,plan_ms=info["plan_ms"],wall_s=info["wall_s"],
+                 wall_minus_cuda_s=gap,wall_gap_flag=int(abs(gap)>max(2,total/100000)),
                  prefix_verified=info["prefix_verified"],trajectory_hash=info["trajectory_hash"],
                  input_hash=info["input_hash"],trajectory_origin=info["trajectory_origin"],
                  source_summary_verified=info["source_summary_verified"],predicted_hash=info["predicted_hash"],
@@ -135,18 +174,20 @@ def replay(run,out,redacted=False):
     require({p.parent.name for p in run.glob("*/summary.json")}==required,
             "Expected exactly rounds 0 and 1 for 18 trajectories and six methods")
     samples,raw,stability,matches=[],[],[],[]
+    segments,sensitivity=[],[]
     for c in CORPORA:
         for p,n in zip(LENGTHS,STEPS):
             fixed=reference(run,c,p,n,redacted)
             windows=masks(p,n)
-            initial,hashes={},{}
+            initial,hashes,round_times={},{},[]
+            local=[]
             for r in range(rounds):
                 order=method_order(c,p,r)
                 if r%2:
                     require(order==method_order(c,p,r-1)[::-1],"Order not reversed")
                 times,preds={},{}
                 for m in METHODS:
-                    t,y,stats=load(run,c,p,n,r,m,fixed,redacted)
+                    t,y,stats=load(run,c,p,n,r,m,fixed,redacted,local)
                     samples.append(stats)
                     times[m],preds[m]=t,y
                     if r==0:
@@ -157,6 +198,7 @@ def replay(run,out,redacted=False):
                                 f"Inconsistent cross-round prediction labels: {c} {p} {m}")
                         stability.append(dict(corpus=c,prompt=p,steps=n,method=m,repeat=r,
                                               differences=int((initial[m]!=y).sum())))
+                round_times.append(times)
                 for a,b in permutations(METHODS,2):
                     matches.append(dict(corpus=c,prompt=p,steps=n,repeat=r,reference=a,method=b,
                                         differences=int((preds[a]!=preds[b]).sum())))
@@ -164,10 +206,33 @@ def replay(run,out,redacted=False):
                         if mask.any():
                             raw.append(dict(corpus=c,prompt=p,steps=n,window=label,nsteps=int(mask.sum()),
                                             repeat=r,pair=r//2,**compare(times,order,mask,a,b)))
+            segments.extend(local)
+            # Match exclusions across all methods and both orders for the sensitivity table only.
+            for label,selected in retained(n,local).items():
+                if selected.any():
+                    for r,times in enumerate(round_times):
+                        order=method_order(c,p,r)
+                        for a,b in permutations(METHODS,2):
+                            sensitivity.append(dict(corpus=c,prompt=p,steps=n,window=label,
+                                nsteps=int(selected.sum()),repeat=r,**compare(times,order,selected,a,b)))
     fields="corpus prompt steps reference method window"
     trajectory=[dict(**k,**pool(v)) for k,v in groups(raw,fields)]
     pairs=[dict(**k,**pool(v)) for k,v in groups(raw,fields+" pair")]
     write(out/"sequences.csv",samples)
+    write(out/"segments.csv",segments)
+    subset=[dict(**k,**pool(v)) for k,v in groups(sensitivity,fields)]
+    write(out/"sensitivity.csv",aggregate(subset))
+    write(out/"sensitivity_trajectories.csv",subset)
+    write(out/"without_first.csv",aggregate([r for r in trajectory+subset if not
+          (r["corpus"]==CORPORA[0] and r["prompt"]==LENGTHS[0])]))
+    diagnostics=[]
+    for k,g in groups(segments,"corpus prompt method repeat"):
+        diagnostics.append(dict(**k,segments=len(g),long_segments=sum(x["long_segment"] for x in g),
+            long_steps=sum(len(x["extreme_steps"].split()) for x in g),
+            cold_starts=sum(x["clock_before"]<2400 for x in g),
+            **{field:mean(x[field] for x in g) for field in
+               ("first_ms","first8_ms","rest56_ms","first16_ms","rest48_ms")}))
+    write(out/"segment_summary.csv",diagnostics)
     write(out/"stability.csv",stability)
     write(out/"predictions.csv",matches)
     write(out/"paired.csv",raw)

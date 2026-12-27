@@ -22,9 +22,20 @@ def _read(func,*args):
 def snapshot():
     return dict(temp_c=_read("Temperature",0),clock_mhz=_read("ClockInfo",1),power_w=_read("PowerUsage")/1000)
 
+def recovery_target(peak_c, limit_c, adaptive=False):
+    """Hysteresis for a pause outside the timed interval."""
+    if not adaptive:
+        return min(74, limit_c - 4)
+    if limit_c != 78:
+        raise ValueError("Adaptive policy requires a 78 C trigger")
+    return 72 if peak_c >= 85 else 74 if peak_c >= 83 else 75
+
+
 def checkpoint():
     limit=int(os.getenv("QWEN_COOL_LIMIT","79"))
-    target=min(74,limit-4)
+    adaptive=os.getenv("QWEN_ADAPTIVE_COOLING")=="1"
+    peak=0
+    target=recovery_target(peak,limit,adaptive)
     wait=False
     if "scan" in Path(sys.argv[0]).parts:
         # Only between measured batches. Avoid continuous bursts near thermal limits.
@@ -41,10 +52,12 @@ def checkpoint():
         data=snapshot()
         if data["temp_c"]>=87:
             raise SystemExit("Temperature limit")
-        if data["temp_c"]<limit and not wait or data["temp_c"]<=target:
+        peak=max(peak,data["temp_c"])
+        target=recovery_target(peak,limit,adaptive)
+        if (not wait and data["temp_c"]<limit) or data["temp_c"]<=target:
             if wait:
                 with (HERE/"cooling.jsonl").open("a",encoding="utf8") as fp:
-                    print(json.dumps(dict(pid=os.getpid(),time=time.time(),elapsed_s=time.monotonic()-tic,start=start,end=data,limit=limit,target=target)),file=fp)
+                    print(json.dumps(dict(pid=os.getpid(),time=time.time(),elapsed_s=time.monotonic()-tic,start=start,end=data,limit=limit,target=target,peak_c=peak,adaptive=adaptive)),file=fp)
             return data
         if not wait:
             tic=time.monotonic()

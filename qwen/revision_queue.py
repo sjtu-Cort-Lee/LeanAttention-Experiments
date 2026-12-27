@@ -17,6 +17,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import revision_power as power
 
 from inference.protocol import CORPORA, LENGTHS, STEPS, method_order
 
@@ -90,7 +91,7 @@ def complete(task):
 
 
 def source_hashes():
-    sources = [HERE / f for f in ("revision_queue.py", "guard.py", "thermal.py", "ablation.py", "variants.py",
+    sources = [HERE / f for f in ("revision_queue.py", "revision_power.py", "guard.py", "thermal.py", "ablation.py", "variants.py",
                                    "schedule.py", "scan/bench.py", "baseline/__init__.py",
                                    "corpus/__init__.py", "corpus/manifest.json")]
     for sub in ("kernel", "inference"):
@@ -107,11 +108,33 @@ def deadline_utc(text):
     return end.timestamp()
 
 
-def launch(task, logs, hashes, deadline):
+def quarantine(task, stamp, reason):
+    """Remove interrupted pairs from analysis without deleting their raw files."""
+    if task.stage not in ("first", "second", "pilot"):
+        return
+    excluded = RUNS / "inference" / "excluded" / (stamp + "_" + task.name)
+    excluded.mkdir(parents=True, exist_ok=False)
+    moved = []
+    for path in task.outputs:
+        folder = path.parent
+        if folder.is_dir():
+            if not folder.resolve().is_relative_to((RUNS / "inference").resolve()):
+                raise RuntimeError("Unexpected path outside inference results")
+            folder.rename(excluded / folder.name)
+            moved.append(folder.name)
+    power.record(excluded / "reason.json", dict(task=task.name, reason=reason, moved=moved))
+
+
+def launch(task, logs, hashes, opts):
+    deadline = opts.deadline_utc
     if (HERE.parent / "STOP").exists():
         raise SystemExit("STOP marker present")
     if source_hashes() != hashes:
         raise SystemExit("Source changed during the queue. Inspect the snapshot before resuming.")
+    for log in (logs / "power").glob(task.name + "_*.json"):
+        info = read_json(log)
+        if info["status"] == "observing":
+            raise SystemExit(f"Power record not closed: {log}. Check for a still active process or an interrupted pair.")
     if complete(task):
         print("Complete", task.name, flush=True)
         return
@@ -121,16 +144,29 @@ def launch(task, logs, hashes, deadline):
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     path = logs / f"{stamp}_{task.name}.log"
     print("Starting", task.name, path.name, flush=True)
+    env = dict(os.environ)
+    if opts.budget_hours is not None:
+        env["QWEN_BUDGET_SECONDS"] = str(opts.budget_hours * 3600)
+    if deadline is not None:
+        env["QWEN_UTC_CUTOFF"] = str(deadline)
+    if opts.adaptive_cooling:
+        env.update(QWEN_COOL_LIMIT="78", QWEN_ADAPTIVE_COOLING="1")
     with path.open("xb") as fp:
+        start = power.clocks()
         with subprocess.Popen([sys.executable, "-u", "guard.py", *task.command],
-                              cwd=HERE, stdout=fp, stderr=subprocess.STDOUT) as guard:
+                              cwd=HERE, stdout=fp, stderr=subprocess.STDOUT, env=env) as guard:
             try:
-                code = guard.wait(timeout=remaining)
-            except (subprocess.TimeoutExpired, KeyboardInterrupt):
-                # Let the guard stop its child and write the closing budget entry.
+                healthy = power.observe(guard.pid, task.name, initial=start)
+                code = guard.wait()
+            except BaseException:
+                # Let the guard stop its child, reap it, then close the budget entry.
                 (HERE.parent / "STOP").touch(exist_ok=True)
                 guard.wait()
-                raise SystemExit("Queue interrupted. STOP marker left in place.")
+                quarantine(task, stamp, "interrupted supervision")
+                raise
+            if not healthy:
+                quarantine(task, stamp, "suspension suspected during the protected pair")
+                raise SystemExit("Suspension detected. Review the power log and STOP before resuming.")
     if code or not complete(task):
         print(path.read_text(encoding="utf8", errors="replace")[-2000:])
         raise SystemExit(f"Stopped at {task.name} (return code {code}). See {path}")
@@ -147,7 +183,12 @@ def main():
     cli.add_argument("--dry-run", action="store_true", help="Print commands, without importing torch or writing files")
     cli.add_argument("--deadline-utc", type=deadline_utc,
                      help="Optional UTC cutoff in ISO 8601 format, e.g. YYYY-MM-DDTHH:MM:SSZ")
+    cli.add_argument("--adaptive-cooling", action="store_true",
+                     help="Pause at 78 C, resume at 75/74/72 C for peaks below 83/85/87 C.")
+    cli.add_argument("--budget-hours", type=int, help="Optional total ledger cap. Defaults to 24 hours.")
     opts = cli.parse_args()
+    if opts.budget_hours is not None and opts.budget_hours <= 0:
+        cli.error("Budget must be positive")
     selected = [t for t in tasks() if t.stage in opts.stage]
     if opts.only:
         missing = set(opts.only).difference(t.name for t in selected)
@@ -171,7 +212,7 @@ def main():
             fp.flush()
             os.fsync(fp.fileno())
     for task in selected:
-        launch(task, logs, hashes, opts.deadline_utc)
+        launch(task, logs, hashes, opts)
 
 
 if __name__ == "__main__":

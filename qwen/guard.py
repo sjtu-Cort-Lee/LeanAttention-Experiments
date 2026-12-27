@@ -5,7 +5,8 @@ import json, os, subprocess, sys, time, msvcrt, ctypes as C
 HERE=Path(__file__).resolve().parent
 ledger=HERE.parent/'gpu_budget.jsonl'
 STOP=HERE.parent/'STOP'
-LIMIT=24*3600
+LIMIT=int(os.environ.get("QWEN_BUDGET_SECONDS",24*3600))
+CUTOFF=float(os.environ.get("QWEN_UTC_CUTOFF","inf"))
 def append(**kw):
     with ledger.open('a',encoding='utf8') as fp:
         print(json.dumps(dict(time=dt.datetime.now().astimezone().isoformat(timespec='seconds'),**kw)),file=fp,flush=True)
@@ -38,10 +39,13 @@ def main():
         rows=[json.loads(s) for s in ledger.read_text().splitlines()] if ledger.exists() else []
         if rows and rows[-1]['event']!='end': sys.exit('Unclosed run. Check child process and ledger.')
         spent=sum(r.get('elapsed_s',0.) for r in rows)
-        if STOP.exists() or spent>=LIMIT-10: sys.exit('STOP or budget exhausted')
+        if STOP.exists() or spent>=LIMIT-10 or time.time()>=CUTOFF-10: sys.exit('STOP or budget exhausted')
         start=time.monotonic()
-        end=start+LIMIT-spent-5
-        append(event='begin',argv=sys.argv[1:],used_s=spent)
+        end=min(start+LIMIT-spent,start+CUTOFF-time.time())-5
+        append(event='begin',argv=sys.argv[1:],used_s=spent,budget_s=LIMIT,
+               deadline_utc=os.environ.get('QWEN_UTC_CUTOFF'),
+               adaptive=os.environ.get('QWEN_ADAPTIVE_COOLING')=='1',
+               trigger_c=int(os.environ.get('QWEN_COOL_LIMIT','79')))
         code=1
         proc=None
         peak=0
@@ -54,7 +58,7 @@ def main():
             if rows and rows[-1].get('time'):
                 previous=dt.datetime.fromisoformat(rows[-1]['time']).timestamp()
                 while time.time()-previous<10 and time.monotonic()-start<10:
-                    if STOP.exists() or time.monotonic()>=end:
+                    if STOP.exists() or time.monotonic()>=end or time.time()>=CUTOFF-5:
                         reason='STOP or budget in release gap'
                         raise SystemExit('Stopped before NVML init')
                     time.sleep(.1)
@@ -71,7 +75,7 @@ def main():
                 cooldown=time.monotonic()-start
                 if temp<=72: break
                 if int(cooldown)%10==0:print('initial cooling',temp,round(cooldown,1),flush=True)
-                if STOP.exists() or time.monotonic()>=end:
+                if STOP.exists() or time.monotonic()>=end or time.time()>=CUTOFF-5:
                     reason='STOP or budget in cooldown'
                     raise SystemExit('Stopped in cooldown')
                 if cooldown>=100:
@@ -86,7 +90,7 @@ def main():
             while proc.poll() is None:
                 temp=temperature()
                 peak=max(peak,temp)
-                if STOP.exists() or time.monotonic()>=end or temp>=87:
+                if STOP.exists() or time.monotonic()>=end or time.time()>=CUTOFF-5 or temp>=87:
                     reason='STOP' if STOP.exists() else ('temperature' if temp>=87 else 'budget')
                     proc.kill()
                     break

@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from revision import bridge, clock_masks, plan_stats
-from revision_replay import compare, masks, method_order, pool, load, replay, METHODS, LENGTHS, STEPS, CORPORA
+from revision_replay import compare, masks, method_order, pool, load, replay, retained, segment_stats, METHODS, LENGTHS, STEPS, CORPORA
 from inference.protocol import digest
 from variants import checked_plans
 
@@ -54,6 +54,21 @@ class RevisionTest(unittest.TestCase):
             self.assertEqual(np.array_equal(fi.tasks,fd.tasks),n!=32768)
             self.assertEqual(plan_stats(n)["fi"]["idle_count"],0 if n==32768 else 8)
         self.assertEqual(clock_masks({0:(2685,),1:(2355,),2:(2400,)})["ge2400"],[0,2])
+
+    def test_segment_flags(self):
+        t=np.ones(64*10)
+        t[69]=5
+        t[3*64:4*64]=2
+        rows=list(segment_stats(t,[2685]*20,[72]*20))
+        self.assertEqual([r["segment"] for r in rows if r["flag"]],[1,3])
+        self.assertEqual(rows[1]["peak_step"],70)
+        self.assertEqual(rows[1]["long_segment"],0)
+        self.assertEqual(rows[3]["long_step"],0)
+        subsets=retained(len(t),rows+rows)
+        self.assertEqual(subsets["skip8"].sum(),560)
+        self.assertEqual(subsets["skip16"].sum(),480)
+        self.assertEqual(subsets["drop_long_segments"].sum(),576)
+        self.assertEqual(subsets["drop_long_steps"].sum(),639)
 
     def test_redacted_pair_and_missing_round(self):
         with tempfile.TemporaryDirectory() as tmp:

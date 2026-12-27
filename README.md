@@ -209,12 +209,14 @@ python queue_runs.py --only main_zh_65536_8192
 ```powershell
 Push-Location qwen
 python -B checks/test_variants.py
+python -B checks/test_revision_queue.py
 python -B -m inference.test_replay
 python -B analysis/test_revision.py
 python revision_queue.py --dry-run
 python revision_queue.py --stage ablation
 python analysis/revision.py ablation
-python revision_queue.py --stage pilot first
+python revision_queue.py --stage pilot
+python revision_queue.py --stage first --adaptive-cooling
 python analysis/revision.py corrected
 Pop-Location
 ```
@@ -224,11 +226,17 @@ Pop-Location
 - 整段耗时包括每步前向和选词，不计预填充、准备计划及段间散热。对比按同轮的整段总耗时求比，先在每条轨迹内对两轮取几何平均，再对 18 条轨迹取几何平均。参考 `qwen/analysis/corrected/all.csv` 的 `window=all`、`trajectories.csv` 和 `bridge.csv`。单层的统计先用每组 15 轮的中位比，再对三次遍历和输入取几何平均，见 `qwen/analysis/ablation/all.csv`。
 - 在已经本地完成初测的前提下，另执行 `python analysis/revision.py original`，可复核 1,009 档的 FD9 等价关系、去掉 1K 的结果及原轨迹的执行顺序。代码路径以 `qwen/` 为当前目录。
 
-默认补测队列仅执行 `ablation pilot first`。若运行中断，在保持代码、参数和输入不变的条件下重新调用原命令，已完成的分片和回放自动跳过。可设置 `--deadline-utc` 限制队列的最晚结束时间。
+默认补测队列仅执行 `ablation pilot first`。上面的命令将两个短试跑和两轮正式回放分开。正式回放使用 `--adaptive-cooling`，每 64 步在计时段外检查温度。达到 78°C 时等待降至 75°C；峰值达到 83°C 或 85°C 时，分别等待降至 74°C 或 72°C。所有模式保留 87°C 终止阈值。单层补测按 79°C 起始、74°C 恢复运行；第 268 个分片后温度保护中止，剩余分片用 `$env:QWEN_COOL_LIMIT="77"` 续跑（恢复点 73°C）。
+
+若运行中断，在保持代码、参数和输入不变的条件下重新调用原命令，已完成的分片和回放自动跳过。可设置 `--deadline-utc` 限制队列的最晚结束时间。
+
+### 中断和睡眠
+
+修订队列在 Windows 下通过 `GetTickCount64` 和 `QueryUnbiasedInterruptTime` 的增量差识别挂起，不会阻止睡眠。若差值超过 0.5 秒，队列写入根目录的 `STOP`，将受影响的回放对移到 `qwen/runs/inference/excluded/`，再次运行时只重做相应轨迹。建议睡眠前主动创建 `STOP` 并确认进程退出。若程序被强制关闭，请先检查 `qwen/logs/revision/power/`、进程及账本，不要将未完成的配对计入正式统计。
 
 ## 8. 运行控制和故障排查
 
-- 从同一工作树运行时，`mha/budget.py` 和 `qwen/guard.py` 共用根目录的 `.gpu.lock` 和 `gpu_budget.jsonl`，同一时刻只允许一个 GPU 任务。账本上限为 24 小时，包括预热与散热。请通过上述入口运行，不要同时启动两个队列。
+- 从同一工作树运行时，`mha/budget.py` 和 `qwen/guard.py` 共用根目录的 `.gpu.lock` 和 `gpu_budget.jsonl`，同一时刻只允许一个 GPU 任务。账本默认累计上限为 24 小时，包括预热与散热。修订队列可显式使用 `--budget-hours` 指定包含历史运行在内的累计上限。请通过上述入口运行，不要同时启动两个队列。
 - 在另一个位于仓库根目录的 PowerShell 中执行 `New-Item -ItemType File STOP` 停止。确认进程已结束、温度恢复后，运行 `Remove-Item -LiteralPath .\STOP`，再执行原队列命令。Qwen 会跳过已完成的任务和分片。MHA 不覆盖同名目录，重跑需换批次名并同步更新依赖的 winner.json 路径。
 - Qwen 启动前等待温度回落到 72°C，运行中按温度间歇冷却，达到 87°C 时中止。MHA 热身复测还要求时钟达到 2400 MHz。所有参数针对原实验设备。修改模型、内核、网格或计时参数后，请使用新批次名或新工作目录，避免混用旧结果。
 - 原始文件位于两个实验目录各自的 `runs/`，Qwen 队列日志在 `qwen/logs/`。统计时先在同一输入和同一轮内计算基线延迟除以待测延迟，再取中位数和跨输入的几何平均。加速比大于 1 表示待测方法更快。频率、功耗模式、缓存和后台负载均会影响实际延迟，复核时优先检查样本数、数值误差、分配计划和输入哈希。
