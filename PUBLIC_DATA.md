@@ -31,7 +31,7 @@ python -B public_data.py --data D:/measurements/data --only original --out check
 - `original/real.csv` 和 `original/replay.csv` 都以 Balanced 为待测方法。对照用时除以 Balanced 用时得到加速比，大于 1 表示 Balanced 更快。初测中，单层对 FI 为 0.8859 倍，126 组中胜出 0 组。整段对 Lean 为 1.0113 倍，18 条中胜出 18 条。两项使用的对照不同。
 - `ablation/all.csv` 和 `corrected/all.csv` 按 reference 和 method 成对给出时间比。先看两列的顺序，再读 speedup。单层时间单位为微秒，整段解码每一步的时间单位为毫秒。MHA 的块内诊断保留了 NumPy 整数数组，计量单位为时钟周期。
 - `corrected/all.csv` 中的 `window=all` 使用每条轨迹的全部步骤。两轮时间比先按轨迹取几何平均，再对 18 条轨迹等权汇总。分组窗口 `fanin`、`reorder`、`identical` 对应 Balanced 相对 Align 的最大合并份数下降、仅行内顺序变化、切点完全相同。分组以 KV 长度推算，不以耗时分类。
-- `corrected/sensitivity.csv` 附上每 64 步共同去掉开头 8 步或 16 步的敏感性分析。主结果保留全部有效计时。`corrected/recovery.csv` 汇总分段开始时的时钟与延迟。代码语料 4096 提示的回放曾在方法间暂停，继续时从被打断的方法开头重新测量。`without_code_4k.csv` 单独排除这条轨迹，`leave_one_out.csv` 对所有轨迹逐一做相同检验。
+- `corrected/sensitivity.csv` 附上每 64 步共同去掉开头 8 步或 16 步的敏感性分析。主结果保留全部有效计时。`corrected/recovery.csv` 汇总分段开始时的时钟与延迟。4K 提示下的代码、中文两条轨迹曾中途暂停。已结束的方法保留，未完整的方法从头重测。`without_code_4k.csv` 和 `without_zh_4k.csv` 各排除对应的一条轨迹，`without_resumed.csv` 汇总其余 16 条未中断轨迹。`leave_one_out.csv` 每次排除一条轨迹，覆盖全部 18 种选择。
 - `fi` 表示按 FlashInfer 论文分配任务的自写版本，`flashinfer` 表示用 FlashInfer 上游源代码编译的单请求内核。
 
 ## 逐步记录怎样脱敏

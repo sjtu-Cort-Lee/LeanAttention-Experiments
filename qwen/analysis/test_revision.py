@@ -8,12 +8,24 @@ from pathlib import Path
 import numpy as np
 
 from revision import bridge, clock_masks, plan_stats
+from revision_replay import interruption_subsets
 from revision_replay import compare, masks, method_order, pool, load, replay, retained, segment_stats, METHODS, LENGTHS, STEPS, CORPORA
 from inference.protocol import digest
 from variants import checked_plans
 
 
 class RevisionTest(unittest.TestCase):
+    def test_intact_trajectories(self):
+        rows=[dict(corpus=c,prompt=p,steps=s) for c in CORPORA for p,s in zip(LENGTHS,STEPS)]
+        cases=dict(interruption_subsets(rows))
+        self.assertEqual(len(rows),18)
+        self.assertEqual(len(cases["without_code_4k"]),17)
+        self.assertEqual(len(cases["without_zh_4k"]),17)
+        both=cases["without_resumed"]
+        self.assertEqual(len(both),16)
+        self.assertEqual(sum(r["steps"] for r in both),108544)
+        self.assertEqual([r["corpus"] for r in both if r["prompt"]==4096],["en"])
+
     def test_design(self):
         expected=("lean","balanced","align","fi","fd8","balanced_sep")
         self.assertEqual(METHODS,expected)

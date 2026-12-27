@@ -167,6 +167,13 @@ def aggregate(rows,dims=""):
     return result
 
 
+def interruption_subsets(rows):
+    """Fixed sensitivity sets. Keep each uninterrupted trajectory in both orders."""
+    for name,corpora in (("without_code_4k",{"code"}),("without_zh_4k",{"zh"}),
+                         ("without_resumed",{"code","zh"})):
+        yield name,[r for r in rows if not (r["prompt"]==4096 and r["corpus"] in corpora)]
+
+
 def replay(run,out,redacted=False):
     rounds=2
     required={f"{c}_{p}_{n}_replay_{r}_{m}" for c in CORPORA for p,n in zip(LENGTHS,STEPS)
@@ -225,10 +232,8 @@ def replay(run,out,redacted=False):
     write(out/"sensitivity_trajectories.csv",subset)
     write(out/"without_first.csv",aggregate([r for r in trajectory+subset if not
           (r["corpus"]==CORPORA[0] and r["prompt"]==LENGTHS[0])]))
-    # The code / 4096 trajectory was interrupted and resumed between methods.
-    # Also leave out each other trajectory in turn to provide a common scale.
-    write(out/"without_code_4k.csv",aggregate([r for r in trajectory+subset if not
-          (r["corpus"]=="code" and r["prompt"]==4096)]))
+    for name,selected in interruption_subsets(trajectory+subset):
+        write(out/(name+".csv"),aggregate(selected))
     leave_one=[]
     for c in CORPORA:
         for p in LENGTHS:
