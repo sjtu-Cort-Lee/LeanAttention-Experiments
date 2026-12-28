@@ -1,4 +1,4 @@
-"""Numerical checks for paired follow-up runs; no CUDA or model dependency."""
+"""Numerical checks for paired decode runs; no CUDA or model dependency."""
 import csv
 import json
 import tempfile
@@ -7,14 +7,14 @@ from pathlib import Path
 
 import numpy as np
 
-from revision import bridge, clock_masks, plan_stats
-from revision_replay import interruption_subsets
-from revision_replay import compare, masks, method_order, pool, load, replay, retained, segment_stats, METHODS, LENGTHS, STEPS, CORPORA
+from paired_stats import bridge, clock_masks, plan_stats
+from paired_replay import interruption_subsets
+from paired_replay import compare, masks, method_order, pool, load, replay, retained, segment_stats, METHODS, LENGTHS, STEPS, CORPORA
 from inference.protocol import digest
 from variants import checked_plans
 
 
-class RevisionTest(unittest.TestCase):
+class PairedTest(unittest.TestCase):
     def test_intact_trajectories(self):
         rows=[dict(corpus=c,prompt=p,steps=s) for c in CORPORA for p,s in zip(LENGTHS,STEPS)]
         cases=dict(interruption_subsets(rows))
@@ -90,10 +90,10 @@ class RevisionTest(unittest.TestCase):
 
     def test_redacted_pair_and_missing_round(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp)/"corrected"
+            root=Path(tmp)/"paired"
             folder=root/"zh_512_64_replay_0_lean"
             folder.mkdir(parents=True)
-            info=dict(tag="corrected",corpus="zh",prompt=512,steps=64,mode="replay",
+            info=dict(tag="paired",corpus="zh",prompt=512,steps=64,mode="replay",
                       repeat=0,method="lean",order_index=0)
             fixed=dict(prompt_hash="p",input_hash="i",trajectory_hash=digest([8]*64),ids=[8]*64)
             meta=dict(**info,methods=method_order("zh",512,0),success=True,graphs=True,

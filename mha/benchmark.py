@@ -300,9 +300,9 @@ def main():
     if args.cases: cases=json.loads(args.cases.read_text(encoding='utf-8-sig'))
     winners=json.loads(args.winners.read_text(encoding='utf-8-sig')) if args.winners else {}
     winners={shape_name(h,l):winners[shape_name(h,l)] for h,l in cases if shape_name(h,l) in winners}
-    import followups
+    import controls
     custom=args.mode in ('edge','scan','trace','ragged','cache','refined','near','neartrace','fanin')
-    if custom: cases=followups.shapes(args.mode)
+    if custom: cases=controls.shapes(args.mode)
     data=environment()
     kernels=Kernels()
     print('Kernel resources:',kernels.info)
@@ -312,7 +312,7 @@ def main():
     stream.wait_stream(torch.cuda.current_stream())
     with torch.cuda.stream(stream),torch.inference_mode():
         if args.preheat: preheat(args.preheat)
-        if custom: followups.run(sys.modules[__name__],args,cases)
+        if custom: controls.run(sys.modules[__name__],args,cases)
         elif args.mode!='compile': run(args,cases,winners)
 
 if __name__=='__main__':

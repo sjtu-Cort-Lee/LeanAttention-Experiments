@@ -282,8 +282,8 @@ def diagnose(run, out):
     write(out/"rounds.csv",detail)
 
 
-def recheck(old,new):
-    """Overlap check. The terminal 65536 entry preserves strides, outside the recheck range."""
+def overlap_check(old,new):
+    """Overlap check. The terminal 65536 entry preserves strides, outside the overlap range."""
     result, sensitivity=[],[]
     with np.load(old/"tokens.npz",allow_pickle=False) as a, np.load(new/"tokens.npz",allow_pickle=False) as b:
         ka,kb=a["lengths"],b["lengths"]
@@ -291,7 +291,7 @@ def recheck(old,new):
             ia=(ka>=lo)&(ka<=hi)
             ib=(kb>=lo)&(kb<=hi)
             if not (np.array_equal(ka[ia],kb[ib]) and ia.sum()==hi-lo+1):
-                raise ValueError(f"Missing expected recheck lengths for {label}")
+                raise ValueError(f"Missing expected overlap lengths for {label}")
             for m in a["methods"]:
                 for metric in ("us","vs_lean","vs_align"):
                     field=m+"__"+metric

@@ -2,7 +2,7 @@
 import argparse
 
 from decode_stats import summarize
-from kernels import compare, diagnose, input_files, periods, recheck, scan
+from kernels import compare, diagnose, input_files, periods, overlap_check, scan
 from tables import HERE, RUNS, read_json
 
 
@@ -18,8 +18,8 @@ def process(name):
             return
         cfg,files=input_files(root)
         {"scan":scan,"compare":compare}[cfg["phase"]](root,cfg,files,dest)
-        if name=="recheck72" and (HERE/"continuous"/"tokens.npz").exists():
-            recheck(HERE/"continuous",dest)
+        if name=="range72" and (HERE/"continuous"/"tokens.npz").exists():
+            overlap_check(HERE/"continuous",dest)
         if name=="continuous":
             periods(dest)
     else:
@@ -33,6 +33,6 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("names",nargs="*")
     args=p.parse_args()
-    for name in args.names or ["continuous","recheck72","short72","sparse216","diag72","period_control","real_qkv_v2","main","free","diag"]:
+    for name in args.names or ["continuous","range72","short72","sparse216","diag72","period_control","real_qkv","main","free","diag"]:
         print(name,flush=True)
         process(name)

@@ -1,8 +1,8 @@
 """Serial queue for the paired ablation and fixed-token replay experiments.
 
 Run from qwen with the same Python used for guard.py. Examples:
-    python revision_queue.py --dry-run
-    python revision_queue.py --stage ablation pilot first
+    python paired_queue.py --dry-run
+    python paired_queue.py --stage ablation pilot first
 The default ends after rounds 0 and 1. The optional second stage (rounds 2
 and 3) requires an explicit --stage second and is outside the reported run.
 The ledger and STOP marker are at the parent of qwen, as in guard.py.
@@ -17,7 +17,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
-import revision_power as power
+import paired_power as power
 
 from inference.protocol import CORPORA, LENGTHS, STEPS, method_order
 
@@ -35,7 +35,7 @@ class Task:
 
 
 def replay_task(stage, corpus, prompt, steps, start):
-    tag = "correction_pilot" if stage == "pilot" else "corrected"
+    tag = "paired_pilot" if stage == "pilot" else "paired"
     rounds = (start, start + 1)
     command = ("-m", "inference", "replay", "--tag", tag, "--corpus", corpus,
                "--prompt", str(prompt), "--steps", str(steps), "--blocks", "72",
@@ -91,7 +91,7 @@ def complete(task):
 
 
 def source_hashes():
-    sources = [HERE / f for f in ("revision_queue.py", "revision_power.py", "guard.py", "thermal.py", "ablation.py", "variants.py",
+    sources = [HERE / f for f in ("paired_queue.py", "paired_power.py", "guard.py", "thermal.py", "ablation.py", "variants.py",
                                    "schedule.py", "scan/bench.py", "baseline/__init__.py",
                                    "corpus/__init__.py", "corpus/manifest.json")]
     for sub in ("kernel", "inference"):
@@ -199,13 +199,13 @@ def main():
         for t in selected:
             print(t.name, "python guard.py", *t.command)
         return
-    logs = HERE / "logs" / "revision"
+    logs = HERE / "logs" / "paired"
     logs.mkdir(parents=True, exist_ok=True)
     manifest = logs / "source_hashes.json"
     hashes = source_hashes()
     if manifest.exists():
         if read_json(manifest) != hashes:
-            raise SystemExit("Revision sources differ from the previous run. Use a separate work directory.")
+            raise SystemExit("Measurement sources differ from the previous run. Use a separate work directory.")
     else:
         with manifest.open("x", encoding="utf8") as fp:
             json.dump(hashes, fp, indent=2)

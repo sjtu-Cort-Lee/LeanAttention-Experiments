@@ -51,11 +51,11 @@ def get_trajectory(args, d, prompt, first, root):
     standard = STEPS[LENGTHS.index(args.prompt)]
     base = f"{args.corpus}_{args.prompt}"
     stored = root/f"{base}_{args.steps}_fixed.json"
-    original = Path("runs/inference/main")
+    reference_run = Path("runs/inference/main")
     source = args.trajectory
     if source is None:
         for n in dict.fromkeys((args.steps, standard)):
-            candidate = original/f"{base}_{n}_replay_0_trajectory.json"
+            candidate = reference_run/f"{base}_{n}_replay_0_trajectory.json"
             if candidate.exists():
                 source = candidate
                 break

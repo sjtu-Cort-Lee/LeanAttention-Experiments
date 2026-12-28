@@ -1,4 +1,4 @@
-"""CPU-only, paired numerical analysis of the Qwen follow-up experiments."""
+"""CPU-only, paired numerical analysis of the Qwen scheduling experiments."""
 import argparse
 from collections import Counter, defaultdict
 from functools import lru_cache
@@ -256,17 +256,17 @@ def ablation(run, out):
 
 if __name__ == "__main__":
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("name",choices=("ablation","ablation_smoke","corrected","original"))
+    p.add_argument("name",choices=("ablation","ablation_smoke","paired","comparison"))
     p.add_argument("--runs",type=Path,default=RUNS)
     p.add_argument("--out",type=Path)
-    p.add_argument("--redacted",action="store_true",help="Corrected replay with per-step equivalence classes")
+    p.add_argument("--redacted",action="store_true",help="Paired replay with per-step equivalence classes")
     args=p.parse_args()
     dest=args.out or HERE/args.name
     if args.name.startswith("ablation"):
         ablation(args.runs/args.name,dest)
-    elif args.name=="corrected":
-        from revision_replay import replay
+    elif args.name=="paired":
+        from paired_replay import replay
         replay(args.runs/"inference"/args.name,dest,redacted=args.redacted)
     else:
-        from revision_original import original
-        original(args.runs,dest)
+        from comparison import comparison
+        comparison(args.runs,dest)

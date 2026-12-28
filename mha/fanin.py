@@ -1,4 +1,4 @@
-"""Controlled follow-up on eight equal 48-tile rows and 216 resident CTAs."""
+"""Controlled measurement on eight equal 48-tile rows and 216 resident CTAs."""
 from itertools import accumulate
 
 import numpy as np

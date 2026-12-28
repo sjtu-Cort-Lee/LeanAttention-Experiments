@@ -5,7 +5,7 @@ from statistics import geometric_mean as gm, mean
 
 import numpy as np
 
-from revision import require, latency, distribution, describe, bridge, groups, read, read_json, write
+from paired_stats import require, latency, distribution, describe, bridge, groups, read, read_json, write
 from inference.protocol import CORPORA, LENGTHS, STEPS, METHODS, method_order, digest
 
 
@@ -116,17 +116,17 @@ def reference(run, corpus, prompt, steps, redacted):
         require(all(len(fixed[k])==64 for k in ("input_hash","prompt_hash","trajectory_hash")),
                 "Missing input fingerprints")
         if summary.exists():
-            original=read_json(summary)
-            require(all(original[k]==fixed[k] for k in ("input_hash","prompt_hash")),
-                    "Input fingerprint differs from original")
+            reference_run=read_json(summary)
+            require(all(reference_run[k]==fixed[k] for k in ("input_hash","prompt_hash")),
+                    "Input fingerprint differs from reference_run")
         return fixed
     fixed=read_json(run/f"{corpus}_{prompt}_{steps}_fixed.json")
     require(fixed["backend"]=="sdpa_grouped" and len(fixed["ids"])==steps, "Wrong fixed trajectory")
     fixed["trajectory_hash"]=digest(fixed["ids"])
     if record.exists() or summary.exists():
-        raw, original=read_json(record),read_json(summary)
-        require(raw["ids"]==fixed["ids"] and original["input_hash"]==fixed["input_hash"] and
-                original["prompt_hash"]==fixed["prompt_hash"], "Trajectory differs from original")
+        raw, reference_run=read_json(record),read_json(summary)
+        require(raw["ids"]==fixed["ids"] and reference_run["input_hash"]==fixed["input_hash"] and
+                reference_run["prompt_hash"]==fixed["prompt_hash"], "Trajectory differs from reference_run")
     return fixed
 
 

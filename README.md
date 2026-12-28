@@ -4,8 +4,8 @@
 
 | 目标 | 从哪里开始 | 所需资源 |
 | --- | --- | --- |
-| 下载脱敏逐轮计时，在 CPU 上复算 | [GitHub Release v1.1.0](https://github.com/sjtu-Cort-Lee/LeanAttention-Experiments/releases/tag/v1.1.0) · [数据说明](PUBLIC_DATA.md) | Python 3.11、NumPy |
-| 固定切点切换归约、六方法正反序回放 | [补测协议](#paired) | 同一模型与 GPU 环境 |
+| 下载脱敏逐轮计时，在 CPU 上复算 | [GitHub Release v1.2.0](https://github.com/sjtu-Cort-Lee/LeanAttention-Experiments/releases/tag/v1.2.0) · [数据说明](PUBLIC_DATA.md) | Python 3.11、NumPy |
+| 固定切点切换归约、六方法正反序回放 | [配对实验](#paired) | 同一模型与 GPU 环境 |
 | 验证分配算法，复算哪些长度会产生负载不均 | [CPU 检查](#cpu) | Python 3.11、NumPy |
 | 复现固定切分、连续分配和合并份数消融 | [MHA](#mha) | NVIDIA GPU、CUDA Toolkit、PyTorch |
 | 逐 token 扫描 1K–64K，检查延迟周期 | [GQA 扫描](#scan) | 同上，无需模型权重 |
@@ -32,7 +32,7 @@
 建议使用较短的本地路径。即使没有 CUDA 设备，也可以先完成下面的步骤。
 
 ```powershell
-git clone https://github.com/sjtu-Cort-Lee/LeanAttention-Experiments.git
+git clone --branch v1.2.0 --depth 1 https://github.com/sjtu-Cort-Lee/LeanAttention-Experiments.git
 Set-Location LeanAttention-Experiments
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -58,7 +58,7 @@ Pop-Location
 
 ### 不使用 GPU 复算已发布的结果
 
-从 [v1.1.0](https://github.com/sjtu-Cort-Lee/LeanAttention-Experiments/releases/tag/v1.1.0) 下载五个 ZIP 和 `SHA256SUMS` 到仓库根目录下的 `downloads/`。在同版本代码下执行以下命令。只使用 NumPy，解压后的数据独立于本机新实验。
+从 [v1.2.0](https://github.com/sjtu-Cort-Lee/LeanAttention-Experiments/releases/tag/v1.2.0) 下载五个 ZIP 和 `SHA256SUMS` 到仓库根目录下的 `downloads/`。在同版本代码下执行以下命令。只使用 NumPy，解压后的数据独立于本机新实验。
 
 ```powershell
 Get-Content downloads/SHA256SUMS | ForEach-Object {
@@ -75,7 +75,7 @@ python -B public_data.py
 
 ## 2. GPU 环境
 
-原实验在 Windows x64、RTX 4060 Laptop（8 GiB、24 SM、sm_89）、NVIDIA 驱动 621.01、CUDA Toolkit 12.6 和 Python 3.11.14 上运行。PyTorch 使用 cu124 wheel。外部基线需要 Visual Studio C++ Build Tools、Windows SDK 和 nvcc，自写内核通过 NVRTC 在线编译。
+实验在 Windows x64、RTX 4060 Laptop（8 GiB、24 SM、sm_89）、NVIDIA 驱动 621.01、CUDA Toolkit 12.6 和 Python 3.11.14 上运行。PyTorch 使用 cu124 wheel。外部基线需要 Visual Studio C++ Build Tools、Windows SDK 和 nvcc，自写内核通过 NVRTC 在线编译。
 
 ```powershell
 nvidia-smi
@@ -107,8 +107,8 @@ Pop-Location
 
 ```powershell
 Push-Location qwen
-python queue_runs.py --only continuous recheck72 short72 sparse216 diag72 period_control
-python analysis/build.py continuous recheck72 short72 sparse216 diag72 period_control
+python queue_runs.py --only continuous range72 short72 sparse216 diag72 period_control
+python analysis/build.py continuous range72 short72 sparse216 diag72 period_control
 Pop-Location
 ```
 
@@ -130,7 +130,7 @@ Pop-Location
 
 `mha/analysis/fanin/main/absolute.csv` 中的 fan48、fan41、fan34 和 fan27 固定各合并块工作量，改变最大合并份数。fan27short 进一步缩短行首块。结果以微秒计，配对比值见 `paired.csv`。
 
-如需全部补测，首次执行 `main p216` 后，在 mha 目录依次运行 `.\warm.ps1`、`.\extras.ps1`、`python analysis/build.py`。extras 已包含 fanin 和 grid，请勿重复使用同一批次名。详见 [批次配置](mha/RUN.md) 和 [MHA 统计](mha/analysis/README.md)。
+如需运行全部 MHA 消融实验，首次执行 `main p216` 后，在 mha 目录依次运行 `.\warm.ps1`、`.\extras.ps1`、`python analysis/build.py`。extras 已包含 fanin 和 grid，请勿重复使用同一批次名。详见 [批次配置](mha/RUN.md) 和 [MHA 统计](mha/analysis/README.md)。
 
 <a id="model"></a>
 ## 5. 准备 Qwen 模型和官方内核
@@ -188,55 +188,55 @@ Pop-Location
 也可只复现某一组。下面两条命令在 `qwen/` 目录运行，第二条只测中文 64K 提示下的解码。
 
 ```powershell
-python queue_runs.py --only extract_zh extract_en extract_code real_qkv_v2
+python queue_runs.py --only extract_zh extract_en extract_code real_qkv
 python queue_runs.py --only main_zh_65536_8192
 ```
 
 | 任务 | 要核对的规模 | 统计文件（相对 qwen/analysis） |
 | --- | --- | --- |
-| real_qkv_v2 | 3 种语料 × 7 种长度 × 6 层 + 7 个随机对照，10 种方法 | [统计说明](qwen/analysis/README.md) · `real_qkv_v2/real_length.csv` |
+| real_qkv | 3 种语料 × 7 种长度 × 6 层 + 7 个随机对照，10 种方法 | [统计说明](qwen/analysis/README.md) · `real_qkv/real_length.csv` |
 | main | 18 条固定轨迹 × 5 种实现，每种实现 116736 步 | `inference/main/total.csv`、`pairs.csv` |
 | free | 每种语料从 512 个位置开始贪心续写 512 步 | `inference/free/paired.csv` |
 | diag | 中文提示 512 和 32K，各测 512 步 | `inference/diag/prompts.csv` |
 
-[模型代码](qwen/inference/engine.py) 只替换第 4、8、12、16、20、24 层解码时的注意力计算。固定回放使用分组 SDPA 生成的同一输入轨迹；自由生成则把预测送回模型。部分运行后只汇总已完成的批次，例如 `python analysis/build.py real_qkv_v2 main`。汇总时请核对序列数，单条 64K 测试不能替代全部 18 条。详见 [推理协议](qwen/inference/README.md)。
+[模型代码](qwen/inference/engine.py) 只替换第 4、8、12、16、20、24 层解码时的注意力计算。固定回放使用分组 SDPA 生成的同一输入轨迹；自由生成则把预测送回模型。部分运行后只汇总已完成的批次，例如 `python analysis/build.py real_qkv main`。汇总时请核对序列数，单条 64K 测试不能替代全部 18 条。详见 [推理协议](qwen/inference/README.md)。
 
 <a id="paired"></a>
 ## 7. 固定切点消融与正反序回放
 
-先完成第 5 节并按第 6 节生成 QKV 和初测轨迹。若尚未提取 QKV，可在 `qwen/` 下运行 `python queue_runs.py --only extract_zh extract_en extract_code`。如果没有原始回放轨迹，程序会在本地用分组 SDPA 生成并缓存输入。脱敏数据只用于数值复算，不能直接作为模型提示。
+先完成第 5 节并按第 6 节生成 QKV 和五后端参考轨迹。若尚未提取 QKV，可在 `qwen/` 下运行 `python queue_runs.py --only extract_zh extract_en extract_code`。如果没有原始回放轨迹，程序会在本地用分组 SDPA 生成并缓存输入。脱敏数据只用于数值复算，不能直接作为模型提示。
 
 ```powershell
 Push-Location qwen
 python -B checks/test_variants.py
-python -B checks/test_revision_queue.py
+python -B checks/test_paired_queue.py
 python -B -m inference.test_replay
-python -B analysis/test_revision.py
-python revision_queue.py --dry-run
-python revision_queue.py --stage ablation
-python analysis/revision.py ablation
-python revision_queue.py --stage pilot
-python revision_queue.py --stage first --adaptive-cooling
-python analysis/revision.py corrected
+python -B analysis/test_paired.py
+python paired_queue.py --dry-run
+python paired_queue.py --stage ablation
+python analysis/paired_stats.py ablation
+python paired_queue.py --stage pilot
+python paired_queue.py --stage first --adaptive-cooling
+python analysis/paired_stats.py paired
 Pop-Location
 ```
 
 - [片段和归约路径](qwen/variants.py) 与 [单层计时](qwen/ablation.py)：Lean、Align、Balanced、FD8、FD9 各有融合与独立归约两种执行方式。每一对都核对任务范围、CTA 偏移和结果槽，另加 FI，共 11 种方法。126 组真实张量遍历三次，各测 15 轮，每轮四次图内调用，共 62,370 条计时。每轮同切点的两种方式相邻测量，先后次序随机平衡。
 - [固定轨迹回放](qwen/inference/README.md) 与 [顺序生成](qwen/inference/protocol.py)：`first` 含 18 条轨迹，每条运行 Lean、Balanced、Align、FI、FD8、Balanced 独立归约版（`balanced_sep`），第二轮严格逆转第一轮。每个提示长度合并三类语料后，每个方法在六个位置各出现一次。两个 pilot 单独存放，不参与正式汇总。
-- 整段耗时包括每步前向和选词，不计预填充、准备计划及段间散热。对比按同轮的整段总耗时求比，先在每条轨迹内对两轮取几何平均，再对 18 条轨迹取几何平均。参考 `qwen/analysis/corrected/all.csv` 的 `window=all`、`trajectories.csv` 和 `bridge.csv`。单层的统计先用每组 15 轮的中位比，再对三次遍历和输入取几何平均，见 `qwen/analysis/ablation/all.csv`。
-- 在已经本地完成初测的前提下，另执行 `python analysis/revision.py original`，可复核 1,009 档的 FD9 等价关系、去掉 1K 的结果及原轨迹的执行顺序。代码路径以 `qwen/` 为当前目录。
+- 整段耗时包括每步前向和选词，不计预填充、准备计划及段间散热。对比按同轮的整段总耗时求比，先在每条轨迹内对两轮取几何平均，再对 18 条轨迹取几何平均。参考 `qwen/analysis/paired/all.csv` 的 `window=all`、`trajectories.csv` 和 `bridge.csv`。单层的统计先用每组 15 轮的中位比，再对三次遍历和输入取几何平均，见 `qwen/analysis/ablation/all.csv`。
+- 在本地完成连续扫描、真实 QKV 重放和五后端解码后，另执行 `python analysis/paired_stats.py comparison`，可复核 1,009 档的 FD9 等价关系、去掉 1K 的结果及五后端的执行顺序。代码路径以 `qwen/` 为当前目录。
 
-默认补测队列仅执行 `ablation pilot first`。上面的命令将两个短试跑和两轮正式回放分开。正式回放使用 `--adaptive-cooling`，每 64 步在计时段外检查温度。达到 78°C 时等待降至 75°C；峰值达到 83°C 或 85°C 时，分别等待降至 74°C 或 72°C。所有模式保留 87°C 终止阈值。单层补测按 79°C 起始、74°C 恢复运行；第 268 个分片后温度保护中止，剩余分片用 `$env:QWEN_COOL_LIMIT="77"` 续跑（恢复点 73°C）。
+默认配对队列仅执行 `ablation pilot first`。上面的命令将两个短试跑和两轮正式回放分开。正式回放使用 `--adaptive-cooling`，每 64 步在计时段外检查温度。达到 78°C 时等待降至 75°C；峰值达到 83°C 或 85°C 时，分别等待降至 74°C 或 72°C。所有模式保留 87°C 终止阈值。单层消融按 79°C 起始、74°C 恢复运行；第 268 个分片后温度保护中止，剩余分片用 `$env:QWEN_COOL_LIMIT="77"` 续跑（恢复点 73°C）。
 
-若运行中断，在保持代码、参数和输入不变的条件下重新调用原命令，已完成的分片和回放自动跳过。可设置 `--deadline-utc` 限制队列的最晚结束时间。
+若运行中断，在保持代码、参数和输入不变的条件下重新调用命令，已完成的分片和回放自动跳过。可设置 `--deadline-utc` 限制队列的最晚结束时间。
 
 ### 中断和睡眠
 
-修订队列在 Windows 下通过 `GetTickCount64` 和 `QueryUnbiasedInterruptTime` 的增量差识别挂起，不会阻止睡眠。若差值超过 0.5 秒，队列写入根目录的 `STOP`，将受影响的回放对移到 `qwen/runs/inference/excluded/`，再次运行时只重做相应轨迹。建议睡眠前主动创建 `STOP` 并确认进程退出。若程序被强制关闭，请先检查 `qwen/logs/revision/power/`、进程及账本，不要将未完成的配对计入正式统计。
+配对队列在 Windows 下通过 `GetTickCount64` 和 `QueryUnbiasedInterruptTime` 的增量差识别挂起，不会阻止睡眠。若差值超过 0.5 秒，队列写入根目录的 `STOP`，将受影响的回放对移到 `qwen/runs/inference/excluded/`，再次运行时只重做相应轨迹。建议睡眠前主动创建 `STOP` 并确认进程退出。若程序被强制关闭，请先检查 `qwen/logs/paired/power/`、进程及账本，不要将未完成的配对计入正式统计。
 
 ## 8. 运行控制和故障排查
 
-- 从同一工作树运行时，`mha/budget.py` 和 `qwen/guard.py` 共用根目录的 `.gpu.lock` 和 `gpu_budget.jsonl`，同一时刻只允许一个 GPU 任务。账本默认累计上限为 24 小时，包括预热与散热。修订队列可显式使用 `--budget-hours` 指定包含历史运行在内的累计上限。请通过上述入口运行，不要同时启动两个队列。
+- 从同一工作树运行时，`mha/budget.py` 和 `qwen/guard.py` 共用根目录的 `.gpu.lock` 和 `gpu_budget.jsonl`，同一时刻只允许一个 GPU 任务。账本默认累计上限为 24 小时，包括预热与散热。配对队列可显式使用 `--budget-hours` 指定包含历史运行在内的累计上限。请通过上述入口运行，不要同时启动两个队列。
 - 在另一个位于仓库根目录的 PowerShell 中执行 `New-Item -ItemType File STOP` 停止。确认进程已结束、温度恢复后，运行 `Remove-Item -LiteralPath .\STOP`，再执行原队列命令。Qwen 会跳过已完成的任务和分片。MHA 不覆盖同名目录，重跑需换批次名并同步更新依赖的 winner.json 路径。
-- Qwen 启动前等待温度回落到 72°C，运行中按温度间歇冷却，达到 87°C 时中止。MHA 热身复测还要求时钟达到 2400 MHz。所有参数针对原实验设备。修改模型、内核、网格或计时参数后，请使用新批次名或新工作目录，避免混用旧结果。
+- Qwen 启动前等待温度回落到 72°C，运行中按温度间歇冷却，达到 87°C 时中止。MHA 预热实验还要求时钟达到 2400 MHz。所有参数针对原实验设备。修改模型、内核、网格或计时参数后，请使用新批次名或新工作目录，避免混用旧结果。
 - 原始文件位于两个实验目录各自的 `runs/`，Qwen 队列日志在 `qwen/logs/`。统计时先在同一输入和同一轮内计算基线延迟除以待测延迟，再取中位数和跨输入的几何平均。加速比大于 1 表示待测方法更快。频率、功耗模式、缓存和后台负载均会影响实际延迟，复核时优先检查样本数、数值误差、分配计划和输入哈希。

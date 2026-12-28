@@ -1,4 +1,4 @@
-"""Prespecified follow-ups. Shares all measurement and validation code with benchmark.py."""
+"""Controlled measurements. Shares all measurement and validation code with benchmark.py."""
 import time
 import numpy as np
 

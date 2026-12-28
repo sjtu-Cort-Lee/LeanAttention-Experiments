@@ -13,11 +13,11 @@ def suite():
         yield 'extract_'+c,cmd('inference',f'extract --corpus {c}'),[f'qkv/{c}/{L}/complete.json' for L in LENGTHS]
     def scan(name,args,program='scan.bench'):
         return name,cmd(program,f'{args} --name {name}'),[f'runs/{name}/complete.json']
-    yield scan('real_qkv_v2',f'compare --lengths {csv(LENGTHS)} --methods lean,align,balanced,fi,fd8,eager,sdpa,sdpa_grouped,flashinfer,flash_attn --rounds 15 --repeat 8','scan.compare')
+    yield scan('real_qkv',f'compare --lengths {csv(LENGTHS)} --methods lean,align,balanced,fi,fd8,eager,sdpa,sdpa_grouped,flashinfer,flash_attn --rounds 15 --repeat 8','scan.compare')
     yield scan('continuous','scan --lo 1024 --hi 65536 --rounds 3 --repeat 4 --seeds 1')
     # Include the last point to preserve the main scan's random storage capacity.
     check=[*range(5057,7425),65536]
-    yield scan('recheck72',f'scan --blocks 72 --seeds 1 --lengths {csv(check)} --rounds 3 --repeat 4')
+    yield scan('range72',f'scan --blocks 72 --seeds 1 --lengths {csv(check)} --rounds 3 --repeat 4')
     points=sorted(set([1024,2561]+[k+x for k in range(1024,2560,64) for x in (1,32,64)]))
     yield scan('short72',f'scan --blocks 72 --seeds 3 --lengths {csv(points)} --rounds 15 --repeat 64')
     p216=sorted([*range(2048,8193,64),3071,3073])
@@ -51,7 +51,7 @@ def launch(name,args,outputs):
             return
     elif all((ROOT/path).is_file() for path in outputs):
         return
-    if name == "real_qkv_v2":
+    if name == "real_qkv":
         markers = [f"qkv/{c}/{n}/complete.json" for c in CORPORA for n in LENGTHS]
         if not qkv_complete(markers):
             raise SystemExit("Missing QKV. Run --only extract_zh extract_en extract_code first.")

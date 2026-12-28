@@ -8,7 +8,7 @@ from pathlib import Path
 import time
 
 ROOT = Path(__file__).resolve().parent
-LOGS = ROOT / "logs" / "revision" / "power"
+LOGS = ROOT / "logs" / "paired" / "power"
 STOP = ROOT.parent / "STOP"
 
 

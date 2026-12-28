@@ -5,12 +5,12 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent
-JOBS = ("mha", "operators", "decode", "original", "ablation", "corrected")
+JOBS = ("mha", "operators", "decode", "comparison", "ablation", "paired")
 MHA = ("p216", "grid", "fanin", "warm_cache", "warm_edge", "warm_fdcheck",
        "warm_near", "warm_neartrace", "warm_p216", "warm_p48", "warm_ragged",
        "warm_refined", "warm_scan", "warm_trace")
-OPS = ("continuous", "recheck72", "short72", "sparse216", "diag72",
-       "period_control", "real_qkv_v2")
+OPS = ("continuous", "range72", "short72", "sparse216", "diag72",
+       "period_control", "real_qkv")
 
 
 def prepare(data, out):
@@ -33,10 +33,10 @@ def run(job, data, out):
         raise FileNotFoundError(f"Missing {runs}. See PUBLIC_DATA.md")
     prepare(data, out / job)
     source = ROOT / package / "analysis"
-    if job in ("original", "ablation", "corrected"):
-        cmd = [sys.executable, "-B", str(source / "revision.py"), job,
+    if job in ("comparison", "ablation", "paired"):
+        cmd = [sys.executable, "-B", str(source / "paired_stats.py"), job,
                "--runs", str(runs), "--out", str(out / job)]
-        if job == "corrected":
+        if job == "paired":
             cmd.append("--redacted")
         subprocess.run(cmd, check=True)
         return

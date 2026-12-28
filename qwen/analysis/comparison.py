@@ -1,11 +1,11 @@
-"""Independent checks against the unmodified timing CSVs of the original Qwen study."""
+"""Independent checks against the timing CSVs of the Qwen benchmark."""
 from collections import defaultdict
 from statistics import geometric_mean as gm, median
 
 import numpy as np
 
-from revision import require, latency, read_json, read, write, groups
-from revision_replay import masks
+from paired_stats import require, latency, read_json, read, write, groups
+from paired_replay import masks
 from schedule import _cuts, _align, make_plan
 
 
@@ -36,7 +36,7 @@ def snapshot(run, phases):
     config=read_json(run/"meta.json")
     files=sorted((run/"chunks").glob("*.csv"))
     require(len(files)==read_json(run/"complete.json")["chunks"]==config["expected_chunks"],
-            "Missing original data")
+            "Missing benchmark data")
     count=config["rounds"]
     methods=config["methods"]
     for path in files:
@@ -87,12 +87,12 @@ def replay_snapshot(run):
                            speedup=x/y,lean_immediately_before=int(order==1))
 
 
-def original(root,out):
+def comparison(root,out):
     zones=partition()
     scan=[]
     for r in snapshot(root/"continuous","scan"):
         scan.append(dict(**r,window=zones[(r["length"]+63)//64]))
-    real=list(snapshot(root/"real_qkv_v2","real"))
+    real=list(snapshot(root/"real_qkv","real"))
     replay=list(replay_snapshot(root/"inference"/"main"))
     require(sum(r["reference"]=="align" for r in scan)==64513,"Expected full scan")
     require(sum(r["reference"]=="align" for r in real)==126,"Expected full QKV study")

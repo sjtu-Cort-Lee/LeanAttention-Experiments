@@ -1,4 +1,4 @@
-"""Follow-up schedule. Keep q/q+1 loads and favor short CTAs for split hosts."""
+"""Short-host schedule. Keep q/q+1 loads and favor short CTAs for split hosts."""
 from bisect import bisect_right
 from itertools import accumulate
 

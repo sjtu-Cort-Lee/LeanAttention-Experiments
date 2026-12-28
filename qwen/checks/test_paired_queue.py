@@ -6,8 +6,8 @@ from unittest.mock import patch
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import revision_queue as queue
-import revision_power as power
+import paired_queue as queue
+import paired_power as power
 import thermal
 
 
