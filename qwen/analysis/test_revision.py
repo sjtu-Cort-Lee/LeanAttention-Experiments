@@ -21,10 +21,16 @@ class RevisionTest(unittest.TestCase):
         self.assertEqual(len(rows),18)
         self.assertEqual(len(cases["without_code_4k"]),17)
         self.assertEqual(len(cases["without_zh_4k"]),17)
-        both=cases["without_resumed"]
+        self.assertEqual(len(cases["without_code_8k"]),17)
+        both=cases["without_both_4k"]
         self.assertEqual(len(both),16)
         self.assertEqual(sum(r["steps"] for r in both),108544)
         self.assertEqual([r["corpus"] for r in both if r["prompt"]==4096],["en"])
+        uninterrupted=cases["without_resumed"]
+        self.assertEqual(len(uninterrupted),15)
+        self.assertEqual(sum(r["steps"] for r in uninterrupted),100352)
+        self.assertEqual({(r["corpus"],r["prompt"]) for r in rows if r not in uninterrupted},
+                         {("code",4096),("zh",4096),("code",8192)})
 
     def test_design(self):
         expected=("lean","balanced","align","fi","fd8","balanced_sep")

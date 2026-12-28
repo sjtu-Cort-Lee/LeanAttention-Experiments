@@ -169,9 +169,11 @@ def aggregate(rows,dims=""):
 
 def interruption_subsets(rows):
     """Fixed sensitivity sets. Keep each uninterrupted trajectory in both orders."""
-    for name,corpora in (("without_code_4k",{"code"}),("without_zh_4k",{"zh"}),
-                         ("without_resumed",{"code","zh"})):
-        yield name,[r for r in rows if not (r["prompt"]==4096 and r["corpus"] in corpora)]
+    code4,zh4,code8=("code",4096),("zh",4096),("code",8192)
+    for name,excluded in (("without_code_4k",{code4}),("without_zh_4k",{zh4}),
+                          ("without_code_8k",{code8}),("without_both_4k",{code4,zh4}),
+                          ("without_resumed",{code4,zh4,code8})):
+        yield name,[r for r in rows if (r["corpus"],r["prompt"]) not in excluded]
 
 
 def replay(run,out,redacted=False):
